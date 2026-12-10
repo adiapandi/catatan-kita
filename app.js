@@ -1,10 +1,10 @@
 import{initializeApp}from"https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import{getAuth,GoogleAuthProvider,signInWithPopup,onAuthStateChanged,signOut}from"https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import{getMessaging,getToken}from"https://www.gstatic.com/firebasejs/10.12.2/firebase-messaging.js";
 import{getFirestore,doc,getDoc,setDoc,updateDoc,addDoc,deleteDoc,collection,query,where,onSnapshot,serverTimestamp,arrayUnion}from"https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
-// TODO: paste your Firebase web app config (Project settings > Your apps > Web).
 const firebaseConfig={apiKey:"AIzaSyBflQ8t3YsGtqFfA-hNIk7QWl97gftW0jo",authDomain:"catatan-kita-a00cf.firebaseapp.com",projectId:"catatan-kita-a00cf",appId:"1:1092683833317:web:09399e5af611ab5399190c"};
-// Approximate Ramadan dates; adjust them to the official announcement each year.
+const VAPID_KEY="BEbadganhpKG_N-nw0MmLHfZwTxscTo3raInuEw7XgzhTDTaGonIpQ0GGq7PcCxJO6InkhjEf93O5XuNJNup9bg";
 const RAMADAN=[{h:1447,start:"2026-02-18",end:"2026-03-19"},{h:1448,start:"2027-02-08",end:"2027-03-09"}];
 
 const app=initializeApp(firebaseConfig),auth=getAuth(app),db=getFirestore(app);
@@ -61,7 +61,7 @@ const V={
   },
   sets(){
     const c=st.couple,sw=(k,l)=>`<div class="row"><div>${l}</div><button class="sw ${c[k]?"on":""}" data-a="tg" data-k="${k}" ${owner()?"":"disabled"} aria-pressed="${!!c[k]}" aria-label="${l}"></button></div>`;
-    return`<h1>Pengaturan</h1><div class="card"><div class="row"><div><b>${c.partnerUid?"Terhubung dengan pasangan":"Menunggu pasangan"}</b>${c.partnerUid?"":`<small>Kode undangan: ${esc(c.inviteCode)}</small>`}</div></div>${sw("shareHaid","Pasangan melihat detail haid")}${sw("partnerCanLog","Pasangan boleh mencatat puasa")}</div><button class="soft full" data-a="out">Keluar (${esc(st.user.displayName)})</button>`;
+    return`<h1>Pengaturan</h1><div class="card"><div class="row"><div><b>${c.partnerUid?"Terhubung dengan pasangan":"Menunggu pasangan"}</b>${c.partnerUid?"":`<small>Kode undangan: ${esc(c.inviteCode)}</small>`}</div></div>${sw("shareHaid","Pasangan melihat detail haid")}${sw("partnerCanLog","Pasangan boleh mencatat puasa")}</div><button class="pri full" data-a="notif">Aktifkan notifikasi di HP ini</button><button class="soft full" data-a="out">Keluar (${esc(st.user.displayName)})</button>`;
   }
 };
 function render(){
@@ -79,6 +79,15 @@ const A={
   qadha:()=>add({type:"qadha",date:iso(new Date()),days:1}),
   debt:()=>{const n=parseInt(prompt("Berapa hari hutang puasa?"),10);if(n>0)return add({type:"debt",date:iso(new Date()),days:n,note:prompt("Catatan (opsional)")||""})},
   haid:()=>$("#dlg").showModal(),
+  // Ask for permission, get this device's FCM token and store it on the user doc for the reminder job.
+  async notif(){
+    if(!("Notification"in window))return alert("Browser ini belum mendukung notifikasi");
+    if(await Notification.requestPermission()!=="granted")return alert("Izin notifikasi ditolak");
+    const reg=await navigator.serviceWorker.ready;
+    const token=await getToken(getMessaging(app),{vapidKey:VAPID_KEY,serviceWorkerRegistration:reg});
+    await setDoc(doc(db,"users",st.user.uid),{fcmToken:token},{merge:true});
+    alert("Notifikasi aktif di HP ini");
+  },
   del:d=>confirm("Hapus catatan ini?")&&deleteDoc(doc(db,"couples",st.couple.id,"entries",d.id)),
   tg:d=>updateDoc(doc(db,"couples",st.couple.id),{[d.k]:!st.couple[d.k]}),
   async create(){
