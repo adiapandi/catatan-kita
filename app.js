@@ -6,13 +6,45 @@ import{getFirestore,doc,getDoc,setDoc,updateDoc,addDoc,deleteDoc,collection,quer
 const firebaseConfig={apiKey:"AIzaSyBflQ8t3YsGtqFfA-hNIk7QWl97gftW0jo",authDomain:"catatan-kita-a00cf.firebaseapp.com",projectId:"catatan-kita-a00cf",appId:"1:1092683833317:web:09399e5af611ab5399190c"};
 const VAPID_KEY="BEbadganhpKG_N-nw0MmLHfZwTxscTo3raInuEw7XgzhTDTaGonIpQ0GGq7PcCxJO6InkhjEf93O5XuNJNup9bg";
 const RAMADAN=[{h:1447,start:"2026-02-18",end:"2026-03-19"},{h:1448,start:"2027-02-08",end:"2027-03-09"}];
-
 const app=initializeApp(firebaseConfig),auth=getAuth(app),db=getFirestore(app);
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const iso=d=>d.toLocaleDateString("sv");
 const fmt=s=>new Date(s+"T00:00").toLocaleDateString("id-ID",{day:"numeric",month:"short",year:"numeric"});
-const st={user:null,couple:null,entries:[],view:"home",month:new Date()};
+// Theme and PIN are per device (localStorage), not synced between the two phones.
+const th=()=>localStorage.getItem("qk-theme")||(matchMedia("(prefers-color-scheme:dark)").matches?"dark":"light");
+const applyTheme=()=>{document.documentElement.dataset.theme=th()};
+const PIN_LEN=4;
+const pinOn=()=>!!localStorage.getItem("qk-pin");
+const hashPin=async(p,salt)=>[...new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(salt+p)))].map(b=>b.toString(16).padStart(2,"0")).join("");
+let fails=0,lockUntil=0,hiddenAt=0;
+const st={user:null,couple:null,entries:[],view:"home",month:new Date(),pin:pinOn()?{mode:"unlock",buf:"",first:"",msg:""}:null};
+const pad=(mode,msg="")=>{st.pin={mode,buf:"",first:"",msg};$("#dlg").close?.();render()};
+const ls=(a,l,on)=>`<div class="row"><div>${l}</div><button class="sw ${on?"on":""}" data-a="${a}" aria-pressed="${on}" aria-label="${l}"></button></div>`;
+function padHTML(){
+  const p=st.pin,T={unlock:"Masukkan PIN",set1:"Buat PIN baru",set2:"Ulangi PIN",off:"Masukkan PIN untuk menonaktifkan"}[p.mode];
+  const keys=[1,2,3,4,5,6,7,8,9].map(k=>`<button class="soft" data-a="key" data-k="${k}">${k}</button>`).join("");
+  const left=p.mode==="unlock"?"<div></div>":`<button class="soft" data-a="cancel">Batal</button>`;
+  return`<main style="text-align:center"><h1>Catatan Kita</h1><p>${T}</p><div style="font-size:30px;letter-spacing:12px;min-height:44px" role="status" aria-label="${p.buf.length} dari ${PIN_LEN} digit">${"●".repeat(p.buf.length)}${"○".repeat(PIN_LEN-p.buf.length)}</div><small>${esc(p.msg)}</small><div class="pad">${keys}${left}<button class="soft" data-a="key" data-k="0">0</button><button class="soft" data-a="key" data-k="del" aria-label="Hapus digit">&#9003;</button></div>${p.mode==="unlock"?`<button class="soft" data-a="forgot">Lupa PIN? Keluar</button>`:""}</main>`;
+}
+async function submitPin(){
+  const p=st.pin,[salt,h]=(localStorage.getItem("qk-pin")||":").split(":");
+  if(p.mode==="unlock"||p.mode==="off"){
+    if(await hashPin(p.buf,salt)===h){fails=0;if(p.mode==="off")localStorage.removeItem("qk-pin");st.pin=null;return render()}
+    if(++fails>=5){fails=0;lockUntil=Date.now()+3e4;return pad(p.mode,"Terlalu banyak percobaan. Coba lagi 30 detik.")}
+    return pad(p.mode,"PIN salah");
+  }
+  if(p.mode==="set1"){st.pin={...p,mode:"set2",first:p.buf,buf:"",msg:""};return render()}
+  if(p.buf!==p.first)return pad("set1","PIN tidak sama, ulangi");
+  const salt2=crypto.randomUUID();
+  localStorage.setItem("qk-pin",salt2+":"+await hashPin(p.buf,salt2));
+  st.pin=null;render();
+}
+// Re-lock when the app comes back after being in the background for more than 30 seconds.
+document.addEventListener("visibilitychange",()=>{
+  if(document.hidden)hiddenAt=Date.now();
+  else if(pinOn()&&hiddenAt&&!st.pin&&Date.now()-hiddenAt>3e4)pad("unlock");
+});
 let offC=()=>{},offE=()=>{};
 const owner=()=>st.couple?.ownerUid===st.user?.uid;
 const canHaid=()=>owner()||st.couple?.shareHaid;
@@ -61,11 +93,12 @@ const V={
   },
   sets(){
     const c=st.couple,sw=(k,l)=>`<div class="row"><div>${l}</div><button class="sw ${c[k]?"on":""}" data-a="tg" data-k="${k}" ${owner()?"":"disabled"} aria-pressed="${!!c[k]}" aria-label="${l}"></button></div>`;
-    return`<h1>Pengaturan</h1><div class="card"><div class="row"><div><b>${c.partnerUid?"Terhubung dengan pasangan":"Menunggu pasangan"}</b>${c.partnerUid?"":`<small>Kode undangan: ${esc(c.inviteCode)}</small>`}</div></div>${sw("shareHaid","Pasangan melihat detail haid")}${sw("partnerCanLog","Pasangan boleh mencatat puasa")}</div><button class="pri full" data-a="notif">Aktifkan notifikasi di HP ini</button><button class="soft full" data-a="out">Keluar (${esc(st.user.displayName)})</button>`;
+    return`<h1>Pengaturan</h1><div class="card"><div class="row"><div><b>${c.partnerUid?"Terhubung dengan pasangan":"Menunggu pasangan"}</b>${c.partnerUid?"":`<small>Kode undangan: ${esc(c.inviteCode)}</small>`}</div></div>${sw("shareHaid","Pasangan melihat detail haid")}${sw("partnerCanLog","Pasangan boleh mencatat puasa")}</div><div class="card">${ls("theme","Mode gelap (di HP ini)",th()==="dark")}${ls("pin","Kunci PIN (di HP ini)",pinOn())}</div><button class="pri full" data-a="notif">Aktifkan notifikasi di HP ini</button><button class="soft full" data-a="out">Keluar (${esc(st.user.displayName)})</button>`;
   }
 };
 function render(){
   const a=$("#app");
+  if(st.pin)return a.innerHTML=padHTML();
   if(!st.user)return a.innerHTML=`<main><h1>Catatan Kita</h1><div class="card">Catat hutang puasa bersama pasangan.</div><button class="pri full" data-a="login">Masuk dengan Google</button></main>`;
   if(!st.couple)return a.innerHTML=`<main><h1>Mulai</h1><div class="card"><button class="pri full" data-a="create">Buat ruang baru</button><p>atau gabung dengan kode undangan:</p><input id="code" placeholder="Kode undangan" autocapitalize="characters"><button class="soft full" data-a="join">Gabung</button></div></main>`;
   const N=[["home","Beranda"],["cal","Kalender"],["hist","Riwayat"],["sets","Pengaturan"]];
@@ -79,6 +112,17 @@ const A={
   qadha:()=>add({type:"qadha",date:iso(new Date()),days:1}),
   debt:()=>{const n=parseInt(prompt("Berapa hari hutang puasa?"),10);if(n>0)return add({type:"debt",date:iso(new Date()),days:n,note:prompt("Catatan (opsional)")||""})},
   haid:()=>$("#dlg").showModal(),
+  theme:()=>{localStorage.setItem("qk-theme",th()==="dark"?"light":"dark");applyTheme();render()},
+  pin:()=>pad(pinOn()?"off":"set1"),
+  cancel:()=>{st.pin=null;render()},
+  forgot:()=>{if(confirm("Keluar dan hapus PIN di HP ini? Kamu perlu login Google lagi.")){localStorage.removeItem("qk-pin");st.pin=null;return signOut(auth)}},
+  async key(d){
+    const p=st.pin;if(!p||Date.now()<lockUntil)return;
+    if(d.k==="del")p.buf=p.buf.slice(0,-1);else if(p.buf.length<PIN_LEN)p.buf+=d.k;
+    p.msg="";
+    if(p.buf.length===PIN_LEN)return submitPin();
+    render();
+  },
   // Ask for permission, get this device's FCM token and store it on the user doc for the reminder job.
   async notif(){
     if(!("Notification"in window))return alert("Browser ini belum mendukung notifikasi");
@@ -119,3 +163,4 @@ $("#hf").onsubmit=async e=>{
 };
 onAuthStateChanged(auth,boot);
 if("serviceWorker"in navigator)navigator.serviceWorker.register("sw.js");
+
