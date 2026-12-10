@@ -1,0 +1,20 @@
+name: Reminders
+on:
+  schedule:
+    - cron: "0 12 * * *"   # 19:00 WIB; GitHub cron runs in UTC and may start a few minutes late
+  workflow_dispatch:
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: scripts
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm install --omit=dev
+      - run: node reminders.js
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
